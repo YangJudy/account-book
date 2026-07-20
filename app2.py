@@ -1,4 +1,6 @@
 import json
+import os
+import tempfile
 import uuid
 from datetime import date, datetime
 from pathlib import Path
@@ -20,6 +22,30 @@ CATEGORY_ICONS = {
 
 TYPE_COLOR = {"수입": "#1c64f2", "지출": "#dc2626"}
 
+KEYWORD_RULES: list[tuple[str, str, str]] = [
+    ("스타벅스", "지출", "식비"), ("카페", "지출", "식비"), ("커피", "지출", "식비"),
+    ("편의점", "지출", "식비"), ("식당", "지출", "식비"), ("배달", "지출", "식비"),
+    ("치킨", "지출", "식비"), ("피자", "지출", "식비"), ("마트", "지출", "식비"),
+    ("점심", "지출", "식비"), ("저녁", "지출", "식비"), ("술", "지출", "식비"),
+    ("버스", "지출", "교통"), ("지하철", "지출", "교통"), ("택시", "지출", "교통"),
+    ("주유", "지출", "교통"), ("기름", "지출", "교통"), ("주차", "지출", "교통"),
+    ("톨게이트", "지출", "교통"), ("ktx", "지출", "교통"),
+    ("영화", "지출", "문화"), ("공연", "지출", "문화"), ("전시", "지출", "문화"),
+    ("콘서트", "지출", "문화"), ("게임", "지출", "문화"), ("넷플릭스", "지출", "문화"),
+    ("도서", "지출", "문화"), ("책", "지출", "문화"),
+    ("월급", "수입", "월급"), ("급여", "수입", "월급"), ("연봉", "수입", "월급"),
+    ("용돈", "수입", "용돈"), ("세뱃돈", "수입", "용돈"), ("보너스", "수입", "용돈"),
+    ("상여금", "수입", "용돈"),
+]
+
+
+def classify_memo(memo: str) -> tuple[str, str] | None:
+    lowered = memo.lower()
+    for keyword, tx_type, category in KEYWORD_RULES:
+        if keyword.lower() in lowered:
+            return tx_type, category
+    return None
+
 
 def load_data() -> list[dict]:
     if not DATA_FILE.exists():
@@ -29,8 +55,14 @@ def load_data() -> list[dict]:
 
 
 def save_data(transactions: list[dict]) -> None:
-    with open(DATA_FILE, "w", encoding="utf-8") as f:
-        json.dump(transactions, f, ensure_ascii=False, indent=2)
+    fd, tmp_path = tempfile.mkstemp(dir=DATA_FILE.parent, prefix=".transactions_", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(transactions, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, DATA_FILE)
+    except Exception:
+        os.remove(tmp_path)
+        raise
 
 
 def persist() -> None:
@@ -115,6 +147,25 @@ st.divider()
 # ---------- 2. 내역 추가 ----------
 st.header("✍️ 내역 추가")
 
+if st.session_state.get("_clear_memo"):
+    st.session_state["add_memo"] = ""
+    st.session_state["_last_classified_memo"] = ""
+    st.session_state["_clear_memo"] = False
+
+add_memo = st.text_input(
+    "메모 (예: 스타벅스, 택시, 월급 — 키워드가 있으면 유형·카테고리를 자동으로 분류해요)",
+    key="add_memo",
+)
+
+auto_match = classify_memo(add_memo)
+if add_memo != st.session_state.get("_last_classified_memo", ""):
+    st.session_state["_last_classified_memo"] = add_memo
+    if auto_match:
+        st.session_state["add_type"] = auto_match[0]
+        st.session_state["add_category"] = auto_match[1]
+if auto_match:
+    st.caption(f"🔎 자동 분류: {auto_match[0]} · {auto_match[1]} (아래에서 직접 바꿀 수 있어요)")
+
 add_type = st.selectbox("유형", ["수입", "지출"], key="add_type")
 
 if st.session_state.get("add_category") not in CATEGORIES[add_type]:
@@ -124,7 +175,6 @@ with st.form("add_form", clear_on_submit=True, border=True):
     add_category = st.selectbox("카테고리", CATEGORIES[add_type], key="add_category")
     add_date = st.date_input("날짜", value=date.today(), key="add_date")
     add_amount = st.number_input("금액", min_value=0, step=1000, key="add_amount")
-    add_memo = st.text_input("메모 (선택)", key="add_memo")
     submitted = st.form_submit_button("➕ 추가", use_container_width=True)
 
     if submitted:
@@ -142,6 +192,7 @@ with st.form("add_form", clear_on_submit=True, border=True):
             }
             st.session_state.transactions.append(new_tx)
             persist()
+            st.session_state["_clear_memo"] = True
             st.success("내역이 추가되었습니다.")
             st.rerun()
 
